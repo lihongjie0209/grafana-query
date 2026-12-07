@@ -20,4 +20,6 @@ jobs:
         with:
           version: latest
       - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        env:
+          GOTOOLCHAIN: auto
       - run: python3 scripts/package.py --version dev

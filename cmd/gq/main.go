@@ -128,7 +128,7 @@ func root() *cobra.Command {
 		client := http.Client{Timeout: v.GetDuration("timeout"), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		res, e := client.Do(req)
 		if e != nil {
-			return nil, fmt.Errorf("Grafana request failed: %w", e)
+			return nil, fmt.Errorf("grafana request failed: %w", e)
 		}
 		defer res.Body.Close()
 		var result any
@@ -140,7 +140,7 @@ func root() *cobra.Command {
 			out["data"] = result
 		}
 		if res.StatusCode >= 300 {
-			return nil, fmt.Errorf("Grafana HTTP %d", res.StatusCode)
+			return nil, fmt.Errorf("grafana HTTP %d", res.StatusCode)
 		}
 		return out, e
 	}
