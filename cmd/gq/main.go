@@ -20,17 +20,19 @@ import (
 )
 
 type Profile struct {
-	URL      string `json:"url"`
-	Token    string `json:"token,omitempty"`
-	TokenEnv string `json:"token_env,omitempty"`
-	Org      string `json:"org_id,omitempty"`
+	URL         string `json:"url"`
+	Token       string `json:"token,omitempty"`
+	TokenEnv    string `json:"token_env,omitempty"`
+	Org         string `json:"org_id,omitempty"`
+	Username    string `json:"username,omitempty"`
+	PasswordEnv string `json:"password_env,omitempty"`
 }
 type Config struct {
 	Current  string             `json:"current"`
 	Profiles map[string]Profile `json:"profiles"`
 }
 
-var version = "0.1.0"
+var version = "0.1.1"
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -55,6 +57,11 @@ func root() *cobra.Command {
 	flags.String("profile", "", "Named environment")
 	flags.String("url", "", "Grafana URL")
 	flags.String("token", "", "Bearer token")
+	flags.String("username", "", "Grafana username for HTTP Basic authentication")
+	flags.String("password", "", "Grafana password (prefer --password-env)")
+	flags.String("password-env", "", "Environment variable holding Grafana password")
+	flags.String("cookie-name", "", "Authentication cookie name (requires --cookie-env)")
+	flags.String("cookie-env", "", "Environment variable holding authentication cookie value")
 	flags.String("org-id", "", "Organization ID")
 	flags.Duration("timeout", 30*time.Second, "HTTP timeout")
 	flags.StringP("output", "o", "json", "json or table")
@@ -114,13 +121,56 @@ func root() *cobra.Command {
 		if e != nil {
 			return nil, e
 		}
-		req, e := http.NewRequestWithContext(cmd.Context(), method, strings.TrimRight(p.URL, "/")+path, bytes.NewReader(b))
+		req, e := http.NewRequestWithContext(cmd.Context(), method, strings.TrimRight(p.URL, "/")+path, requestBody(body, b))
 		if e != nil {
 			return nil, e
 		}
 		req.Header.Set("Content-Type", "application/json")
+		username := p.Username
+		if x := v.GetString("username"); x != "" {
+			username = x
+		}
+		passwordEnv := p.PasswordEnv
+		if x := v.GetString("password-env"); x != "" {
+			passwordEnv = x
+		}
+		password := ""
+		if passwordEnv != "" {
+			password = os.Getenv(passwordEnv)
+		}
+		if x := v.GetString("password"); x != "" {
+			password = x
+		}
+		basicRequested := username != "" || passwordEnv != "" || password != ""
+		if basicRequested {
+			if token != "" {
+				return nil, fmt.Errorf("basic authentication and bearer token cannot be used together")
+			}
+			if username == "" || password == "" {
+				return nil, fmt.Errorf("basic authentication requires username and a non-empty password")
+			}
+			if strings.Contains(username, ":") {
+				return nil, fmt.Errorf("basic authentication username must not contain a colon")
+			}
+			req.SetBasicAuth(username, password)
+		}
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		cookieName, cookieEnv := v.GetString("cookie-name"), v.GetString("cookie-env")
+		if cookieName != "" || cookieEnv != "" {
+			if cookieName == "" || cookieEnv == "" {
+				return nil, fmt.Errorf("--cookie-name and --cookie-env must be used together")
+			}
+			value := os.Getenv(cookieEnv)
+			if value == "" {
+				return nil, fmt.Errorf("cookie environment variable is empty")
+			}
+			cookie := &http.Cookie{Name: cookieName, Value: value}
+			if cookie.Valid() != nil {
+				return nil, fmt.Errorf("invalid authentication cookie")
+			}
+			req.AddCookie(cookie)
 		}
 		if org != "" {
 			req.Header.Set("X-Grafana-Org-Id", org)
@@ -239,7 +289,18 @@ func root() *cobra.Command {
 				t, _ := cmd.Flags().GetString("token")
 				te, _ := cmd.Flags().GetString("token-env")
 				org, _ := cmd.Flags().GetString("org-id")
-				c.Profiles[name] = Profile{u, t, te, org}
+				username, _ := cmd.Flags().GetString("username")
+				passwordEnv, _ := cmd.Flags().GetString("password-env")
+				if (username != "" || passwordEnv != "") && (t != "" || te != "") {
+					return fmt.Errorf("basic authentication and bearer token cannot be used together")
+				}
+				if (username == "") != (passwordEnv == "") {
+					return fmt.Errorf("--username and --password-env must be used together when saving a profile")
+				}
+				if strings.Contains(username, ":") {
+					return fmt.Errorf("basic authentication username must not contain a colon")
+				}
+				c.Profiles[name] = Profile{URL: u, Token: t, TokenEnv: te, Org: org, Username: username, PasswordEnv: passwordEnv}
 				if c.Current == "" {
 					c.Current = name
 				}
@@ -278,6 +339,8 @@ func root() *cobra.Command {
 			c.Flags().String("token", "", "Saved token")
 			c.Flags().String("token-env", "", "Token environment variable")
 			c.Flags().String("org-id", "", "Organization")
+			c.Flags().String("username", "", "Saved Grafana username")
+			c.Flags().String("password-env", "", "Password environment variable; password is never saved")
 		}
 		cfg.AddCommand(c)
 	}
@@ -426,4 +489,12 @@ func merge(dst, src map[string]any) {
 		}
 		dst[k] = v
 	}
+}
+
+// GET and DELETE requests without a payload must not carry a JSON null body.
+func requestBody(body any, encoded []byte) io.Reader {
+	if body == nil {
+		return nil
+	}
+	return bytes.NewReader(encoded)
 }

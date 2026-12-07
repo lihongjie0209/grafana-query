@@ -75,5 +75,55 @@ cp skills/grafana-query/SKILL.md "${CODEX_HOME:-$HOME/.codex}/skills/grafana-que
 主分支和 PR 自动执行 race 测试、vet、依赖一致性、lint、漏洞检查和六个平台打包。推送 `vX.Y.Z` 标签会检查并发布 GitHub Release。维护者也可在本地验证打包：
 
 ```sh
-python3 scripts/package.py --version 0.1.0
+python3 scripts/package.py --version 0.1.1
 ```
+
+## Cookie 认证
+
+从 v0.1.1 起支持 Cookie 认证。对于经外部 Manager 登录的内嵌 Grafana，可使用 `--cookie-name NAME --cookie-env ENV_NAME`；后者是环境变量名称，值不会写入 profile。两参数必须同时提供；重定向仍然不自动跟随。
+
+通过 passman 注入 Cookie 值，再运行 `gq`，不要把 Cookie 字面值放入参数、配置或日志。Bearer Token 与 Manager Cookie 属于不同认证机制，不能将 Manager Cookie 值当成 `--token` 使用。Grafana 9.x 的兼容性应以实际接口验证为准。
+
+v0.1.1 同时修复无载荷 GET/DELETE 携带 JSON `null` 请求体，兼容部分 Manager 反向代理。已在 Doris Manager 内嵌 Grafana 9.5.16 验证数据源列表与 Prometheus `vector(1)` 即时查询；这不代表所有 9.x 插件均已验证。
+
+## Grafana 账号密码认证
+
+从 v0.1.1 起支持 HTTP Basic Auth。Grafana 服务端需启用 Basic Auth；它不执行网页登录，也不将账号密码换成 Manager Cookie。远程连接建议使用 HTTPS。
+
+直接通过环境变量使用（避免密码进入命令历史）：
+
+```sh
+export GQ_USERNAME=reader
+# GQ_PASSWORD 通过受保护的环境或 passman 注入
+gq --url https://grafana.example.com ds list
+```
+
+或保存用户名及密码环境变量名称（不保存密码）：
+
+```sh
+gq config set dev-basic --url https://grafana.example.com \
+  --username reader --password-env GRAFANA_PASSWORD
+gq --profile dev-basic ds list
+gq --profile dev-basic query -d PROM_UID --expr up --instant
+```
+
+参数 `--username`、`--password-env`、`--password` 分别支持 `GQ_USERNAME`、`GQ_PASSWORD_ENV`、`GQ_PASSWORD`。密码解析顺序为显式 `--password` / `GQ_PASSWORD` → 指定密码环境变量；`--password-env` / `GQ_PASSWORD_ENV` 覆盖 profile 中的变量名称。`--password` 可用，但不建议在交互命令中放置真实密码。
+
+如果凭据由 passman 管理，使用已存在的引用注入：
+
+```sh
+passman run --env GQ_PASSWORD=<entry>#<password-field> -- \
+  gq --url https://grafana.example.com --username reader ds list
+```
+
+Basic Auth 与 Bearer Token 不可同时使用（包括环境和 profile 中的 Token）；选择对应 profile 并清除冲突的 `GQ_TOKEN`。Cookie 可与 Basic Auth 组合用于有额外网关认证的环境。账号密码缺失或用户名包含冒号时在发送请求前报错。认证头不会通过重定向发送至其他地址。
+
+
+## v0.1.1 更新
+
+- 新增 Grafana HTTP Basic Auth，支持用户名、密码环境变量和只保存环境变量名称的 profile。
+- 新增 Cookie 环境注入认证，支持内嵌 Grafana 的外部 Manager 登录态。
+- 修复无载荷 GET/DELETE 请求携带 JSON `null` 导致的代理兼容问题。
+- 增加认证冲突、缺失凭据、子路径及重定向回归测试；同步更新 Skill。
+
+发布前完成自动化接口测试；Manager 内嵌 Grafana 9.5.16 的数据源列表与 Prometheus 即时查询已实测，Basic Auth 使用模拟 HTTP 服务验证，尚未对真实 Grafana 账号验证。

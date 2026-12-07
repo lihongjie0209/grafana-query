@@ -71,3 +71,26 @@ gq ds health UID
 结果写 stdout，错误写 stderr；失败退出非零，Ctrl+C 为 130。检查 `results` 中各 refId 的错误，不能只看 HTTP 状态；部分查询失败时可能仍有可用结果。说明哪些查询成功、哪些失败，不把失败当作无数据。
 
 排查时区分连接/认证、Grafana 数据源权限、插件模型不兼容、查询语法及超时。需要密钥时只请求用户在环境中配置；不要输出认证头或凭据。尚未实连验证的插件行为应如实说明。
+
+## Manager Cookie 认证（v0.1.1+）
+
+先用 `gq --version` 和 `gq --help` 确认安装版包含 `--cookie-name`、`--cookie-env`。从 v0.1.1 起正式支持。使用外部 Manager Cookie 时不能把 Cookie 值传给 `--token`；通过 passman 环境注入，再指定 Cookie 名与环境变量名，值不保存到 profile。例如：
+
+```sh
+passman run --env GQ_MANAGER_TOKEN=manager/example#managertoken -- gq --url https://manager.example.com/grafana --cookie-name managertoken --cookie-env GQ_MANAGER_TOKEN ds list
+```
+
+HTTP 500 不足以判断路径或插件兼容问题，应比较同一路径在正确认证下的结果。Grafana 9.x 需按实测说明兼容范围。不要为排障修改生产数据源；只在任务授权范围内维护本地 CLI。
+
+## Grafana 账号密码（HTTP Basic Auth）
+
+v0.1.1+ 支持 `--username`、`--password-env`、`--password`，对应环境变量 `GQ_USERNAME`、`GQ_PASSWORD_ENV`、`GQ_PASSWORD`。先确认服务端启用 Basic Auth；此方式不是网页登录，不替代 Doris Manager Cookie。远程连接使用 HTTPS。
+
+优先将密码通过 passman 注入 `GQ_PASSWORD`，或通过 `--password-env` 指向已注入的变量；不要在命令参数中使用真实密码。profile 仅保存用户名和环境变量名称：
+
+```sh
+gq config set basic --url https://grafana.example.com --username reader --password-env GRAFANA_PASSWORD
+gq --profile basic ds list
+```
+
+密码取值：`--password` / `GQ_PASSWORD` 优先于 `--password-env` 指向的变量，再使用 profile 的 `password_env`。Basic Auth 与有效 Bearer Token 冲突会在发请求前报错，切换正确 profile 并检查 `GQ_TOKEN`，不要静默丢弃某一认证方式。密码不会写入 profile。重定向不自动跟随。401/403 应报告认证或权限错误，不自动猜密码、重试登录或改服务端认证配置。
